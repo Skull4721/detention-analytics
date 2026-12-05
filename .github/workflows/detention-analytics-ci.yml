@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * 1" # weekly run catches dependency drift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Lint + unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest --cov --cov-report=term-missing --cov-fail-under=85
+
+  pipeline:
+    name: End-to-end pipeline + dbt data tests
+    needs: python
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: analytics
+          POSTGRES_PASSWORD: analytics
+          POSTGRES_DB: detention
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U analytics"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: analytics
+      PGPASSWORD: analytics
+      PGDATABASE: detention
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Generate synthetic data
+        run: python generator/generate.py --drivers 10 --days 30 --seed 42 --out data/raw
+
+      - name: ETL (clean, geofence, detect visits, load)
+        run: python -m etl.pipeline --raw data/raw --out data/processed --database-url "postgresql://analytics:analytics@localhost:5432/detention"
+
+      - name: dbt seed + build (models and every data test)
+        working-directory: dbt
+        run: |
+          dbt debug --profiles-dir .
+          dbt seed --profiles-dir .
+          dbt build --profiles-dir .
+
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo "### ETL stats"
+            echo '```json'
+            cat data/processed/etl_stats.json || true
+            echo '```'
+            echo "### Top 5 facilities by detention"
+            echo '```'
+            psql -c "select detention_rank, facility_name, stops, median_dwell_minutes, detention_hours, detention_owed, detention_unbilled from marts.mart_facility_scorecard order by detention_rank limit 5" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build dbt docs site
+        working-directory: dbt
+        run: dbt docs generate --profiles-dir .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dbt-docs
+          path: dbt/target/
+          retention-days: 14
