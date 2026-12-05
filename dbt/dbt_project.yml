@@ -1,0 +1,45 @@
+name: detention_analytics
+version: "1.0.0"
+config-version: 2
+profile: detention
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  # Arriving more than this after the appointment counts as late.
+  late_grace_minutes: 15
+  # A detected visit can match a stop if it starts within this many hours of the appointment.
+  match_window_hours: 12
+  # Data-quality SLAs enforced by singular tests in tests/.
+  min_match_rate: 0.95
+  max_quarantine_rate: 0.05
+
+models:
+  detention_analytics:
+    staging:
+      +materialized: view
+      +schema: staging
+    intermediate:
+      +materialized: view
+      +schema: intermediate
+    marts:
+      +materialized: table
+      +schema: marts
+
+seeds:
+  detention_analytics:
+    +schema: reference
+    detention_terms:
+      +column_types:
+        customer_id: text
+        free_minutes: integer
+        rate_per_hour: numeric(8,2)
+        billing_increment_minutes: integer
+        late_arrival_voids_detention: boolean

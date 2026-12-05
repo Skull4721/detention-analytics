@@ -1,0 +1,7 @@
+customer_id,free_minutes,rate_per_hour,billing_increment_minutes,late_arrival_voids_detention
+C01,120,75.00,15,true
+C02,120,60.00,15,true
+C03,90,65.00,15,true
+C04,120,50.00,30,false
+C05,120,75.00,15,true
+C06,180,60.00,60,true

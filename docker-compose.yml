@@ -1,0 +1,33 @@
+# docker compose up -d db          -> Postgres for the pipeline
+# docker compose up -d dashboard   -> Streamlit at http://localhost:8501 (after `make pipeline`)
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: analytics
+      POSTGRES_PASSWORD: analytics
+      POSTGRES_DB: detention
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U analytics"]
+      interval: 3s
+      retries: 20
+
+  dashboard:
+    image: python:3.12-slim
+    working_dir: /app
+    volumes: [./:/app]
+    environment:
+      PGHOST: db
+      PGUSER: analytics
+      PGPASSWORD: analytics
+      PGDATABASE: detention
+    command: sh -c "pip install -q pandas sqlalchemy 'psycopg[binary]' streamlit && streamlit run dashboard/app.py --server.address 0.0.0.0"
+    ports: ["8501:8501"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

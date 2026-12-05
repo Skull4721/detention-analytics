@@ -1,0 +1,29 @@
+version: 2
+models:
+- name: stg_stop_visits
+  columns:
+  - name: visit_id
+    data_tests:
+    - unique
+    - not_null
+  - name: visit_minutes
+    description: Minutes on site. Over 72 hours means bad data, not a real wait.
+    data_tests:
+    - accepted_range:
+        arguments:
+          min_value: 0
+          max_value: 4320
+  - name: confidence
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - high
+          - low
+- name: stg_invoices
+  data_tests:
+  - unique_combination:
+      arguments:
+        columns:
+        - load_id
+        - stop_type
