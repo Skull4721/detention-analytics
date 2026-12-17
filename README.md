@@ -1,9 +1,6 @@
 # Detention & Dock-Time Analytics
 
-An analytics pipeline that turns raw truck GPS pings into an answer to two questions every carrier has:
-
-1. **Which shippers and receivers keep our trucks waiting, and how badly?**
-2. **How much detention do customers owe us that we never invoiced?**
+An analytics pipeline for identifying truck stops from GPS pings, estimating detention under customer contract terms, and comparing calculated charges with invoices.
 
 ![Dashboard](docs/dashboard.png)
 
@@ -11,7 +8,7 @@ Python does the geospatial work (cleaning pings, geofencing, detecting arrivals 
 
 ## The problem
 
-Detention is the fee a shipper or receiver owes when they hold a truck past the free time in the contract (often 2 hours). Drivers lose hours at slow docks, but carriers routinely fail to bill for it because nobody has reliable arrival and departure times. Those times are already sitting in ELD GPS data, though. This project pulls them out, applies each customer's contract terms, and compares what's **owed** with what was actually **invoiced**.
+Detention billing depends on reliable arrival and departure times and the terms of the customer contract. This project derives stop times from GPS data and compares eligible detention charges with invoice records.
 
 ## Architecture
 
@@ -67,13 +64,13 @@ For each stop, using the customer's terms from `dbt/seeds/detention_terms.csv`:
 4. **Billable** = time on the clock − free time, rounded **down** to the contract's billing increment (15, 30 or 60 minutes).
 5. **Owed** = billable hours × the customer's hourly rate. **Unbilled** = owed − invoiced.
 
-## SQL worth pointing at in an interview
+## SQL models
 
-- **Stop matching** (`int_stops_matched.sql`): a ranged join plus `row_number() over (partition by stop order by abs(arrival − appointment))` picks the right visit when a driver hits the same dock more than once. A test guarantees no visit is counted for two stops.
+- **Stop matching** (`int_stops_matched.sql`): a ranged join plus `row_number() over (partition by stop order by abs(arrival − appointment))` picks the right visit when a driver hits the same dock more than once. A data test checks that no visit is counted for two stops.
 - **Facility scorecard** (`mart_facility_scorecard.sql`): `percentile_cont` for median and p90 dwell, `dense_rank()` for ranking, and a running-sum window for a Pareto view ("these N docks cause 80% of detention").
 - **Weekly trend** (`mart_weekly_detention.sql`): a 4-week rolling average with `rows between 3 preceding and current row`.
 
-## Data quality (the standout feature)
+## Data quality
 
 Bad data fails the build before it reaches a dashboard:
 
@@ -85,7 +82,7 @@ Bad data fails the build before it reaches a dashboard:
 
 ## Measured accuracy
 
-The generator writes ground-truth arrival and departure times (`truth_stops.csv`) that the pipeline never uses, so stop detection can be scored honestly. On the default dataset (25 drivers, 60 days, about 423,000 pings):
+The generator writes ground-truth arrival and departure times (`truth_stops.csv`) that the pipeline never uses, to evaluate stop detection against the generated reference data. On the default dataset (25 drivers, 60 days, about 423,000 pings):
 
 | Metric | Result |
 |---|---|
@@ -110,9 +107,9 @@ From the default run (25 trucks, 60 days, 2,842 stops). The data is synthetic, s
 
 The SQL billing logic was cross-checked against an independent pandas calculation, and the totals match to the dollar.
 
-## Proof the data tests work
+## Data-quality failure test
 
-`dbt build` runs **75 steps (1 seed, 18 models, 56 data tests)**, and all pass on clean data. To prove they actually catch problems, two bad rows were planted in `raw.stop_visits` (a departure before arrival, and a 5,000-minute stay). The build failed on `assert_departure_after_arrival` and `accepted_range(visit_minutes)`, and dbt **skipped all 31 downstream models and tests**, so the bad data never reached the marts or the dashboard.
+`dbt build` runs **75 steps (1 seed, 18 models, 56 data tests)**, and all pass on clean data. In a failure test, two invalid rows were inserted in `raw.stop_visits` (a departure before arrival, and a 5,000-minute stay). The build failed on `assert_departure_after_arrival` and `accepted_range(visit_minutes)`, and dbt **skipped all 31 downstream models and tests**, so the bad data never reached the marts or the dashboard.
 
 ## Run it
 
@@ -146,11 +143,11 @@ dashboard/app.py           Streamlit
 tests/                     pytest
 ```
 
-## Resume numbers
+## Reproducing the measurements
 
-Fill these in from your own run: ETL stats are in `data/processed/etl_stats.json`, and the dbt test count is printed at the end of `dbt build`. Dollar figures come from `marts.mart_customer_detention`. Because the data is synthetic, describe those as "on a simulated 25-truck fleet".
+ETL statistics are written to `data/processed/etl_stats.json`. The `dbt build` output reports the test count, and detention totals are available in `marts.mart_customer_detention`. The results above use a simulated 25-truck fleet, not commercial fleet data.
 
-## Next steps
+## Roadmap
 
 - Incremental dbt models partitioned by week once data grows
 - Facility-level hour-of-day heatmap (when to schedule appointments)
